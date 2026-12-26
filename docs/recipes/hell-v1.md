@@ -20,4 +20,4 @@ Design decisions:
   Difficulty comes from conditions and events; equal rates do not imply equal opportunity
   to earn points.
 
-Source: [hell-v1.json](../../src/unimatrix/polis/recipes/hell-v1.json).
+Source: [hell-v1.json](../../engine/unimatrix/polis/recipes/hell-v1.json).

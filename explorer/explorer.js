@@ -34,34 +34,66 @@
       r.current = r.revisions[0].rev;
       [r.title, r.subtitle] = U.splitName(r.name);
     }
-    const list = [...recipes.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const priority = id => ({"standard-v4": -2, "hell-v4": -1, "standard-v3.1": 0, "hell-v3.1": 1, "standard-v3": 2, "hell-v3": 3})[id] ?? 4;
+    const list = [...recipes.values()].sort((a, b) => priority(a.id) - priority(b.id) || a.name.localeCompare(b.name));
     derived = { version: store.version, recipes: list, byId: recipes };
     return derived;
   }
-  /** Leaderboard rows: model runs ranked by final score. */
-  function boardRows(recipe, rev, latestOnly) {
-    const pool = recipe.entries.filter((e) => e.revision === rev && e.kind === "model");
-    const keep = [];
-    const seen = new Set();
-    for (const e of pool) {
-      const key = `${e.model}\u0000${e.snapshot}`;
-      if (latestOnly && seen.has(key)) continue;
-      seen.add(key);
-      keep.push(e);
+  // Every complete repeat has equal weight. Only merge identifiable runs.
+  function repeatMean(list) {
+    const e = list[0];
+    if (list.length === 1) return e;
+    const sum = xs => xs.reduce((a, b) => a + b, 0);
+    const avg = xs => xs.every(U.isNum) ? sum(xs) / xs.length : null;
+    const sd = xs => {
+      const m = avg(xs);
+      return m !== null && xs.length > 1 ? Math.sqrt(sum(xs.map(x => (x - m) ** 2)) / (xs.length - 1)) : null;
+    };
+    const project = (key, fn) => Object.fromEntries(Object.keys(e[key]).map(k => [k, fn(list.map(r => r[key][k]))]));
+    const seedScores = project("seedScores", avg);
+    const totals = list.map(r => r.total);
+    const aggregate = objs => Object.fromEntries(Object.keys(objs[0]).filter(k => objs.every(o => U.isNum(o?.[k])))
+      .map(k => [k, sum(objs.map(o => o[k]))]));
+    const collapsed = sum(list.map(r => r.collapsed)), seeds = sum(list.map(r => r.seeds));
+    return { ...e, total: avg(totals), relative: avg(list.map(r => r.relative)), wellby: avg(list.map(r => r.wellby)),
+      domains: project("domains", avg), workshop: project("workshop", aggregate), usage: aggregate(list.map(r => r.usage)),
+      seeds, seedScores, collapsed, collapse: null, fullyCollapsed: collapsed === seeds,
+      dispersion: { sd: sd(Object.values(seedScores)), repeatSD: sd(totals) }, repeats: list };
+  }
+  function boardRows(recipe, rev, show) {
+    if (typeof show === "boolean") show = show ? "latest" : "all";
+    const groups = new Map();
+    for (const e of recipe.entries) {
+      if (e.revision !== rev || e.kind !== "model") continue;
+      const key = show === "mean" && (!e.engine || !e.candidate || !e.scoringRule || Object.keys(e.seedScores || {}).length !== e.seeds)
+        ? e.id : JSON.stringify([e.candidate || [e.model, e.snapshot], e.card?.quantization, e.engine, e.scoringRule, Object.keys(e.seedScores || {}).sort()]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
     }
-    keep.sort((a, b) => scoreOf(b) - scoreOf(a) || (b.relative || 0) - (a.relative || 0) || byCreatedDesc(a, b));
-    let rank = 0;
-    const latest = new Set();
-    const seenModel = new Set();
-    for (const e of pool) { const key = `${e.model}\u0000${e.snapshot}`; if (!seenModel.has(key)) { seenModel.add(key); latest.add(e.id); } }
-    return keep.map((e) => ({ entry: e, rank: ++rank, older: !latest.has(e.id) }));
+    const rows = [...groups.values()].flatMap(list => show === "all" ? list.map((entry, i) => ({ entry, older: i > 0 }))
+      : [{ entry: show === "mean" ? repeatMean(list) : list[0], older: false }]);
+    rows.sort(({ entry: a }, { entry: b }) => scoreOf(b) - scoreOf(a) || byCreatedDesc(a, b));
+    return rows.map((r, i) => ({ ...r, rank: i + 1 }));
+  }
+  // Test the first two positions using paired seed means. This is a
+  // sensitivity check. Repeated weeks within a world are not independent.
+  function fragileLead(rows) {
+    if (rows.length < 2) return false;
+    const [a, b] = rows.slice(0, 2).map(row => row.entry);
+    if (!a.engine || a.engine !== b.engine || a.scoringRule !== b.scoringRule) return false;
+    const keys = Object.keys(a.seedScores);
+    if (keys.length < 2 || keys.length !== Object.keys(b.seedScores).length) return false;
+    if (!keys.every(k => U.isNum(a.seedScores[k]) && U.isNum(b.seedScores[k]))) return false;
+    const gaps = keys.map(k => a.seedScores[k] - b.seedScores[k]);
+    const sum = gaps.reduce((x, y) => x + y, 0);
+    return gaps.some(d => sum - d <= 0);
   }
   const runHref = (id, extra) => `#/run/${encodeURIComponent(id)}${extra || ""}`;
   const boardHref = (recipe, rev, show) => {
     const q = new URLSearchParams();
     if (recipe) q.set("recipe", recipe);
     if (rev) q.set("rev", rev);
-    if (show && show !== "latest") q.set("show", show);
+    if (show && show !== "mean") q.set("show", show);
     const s = q.toString();
     return `#/${s ? "?" + s : ""}`;
   };
@@ -242,16 +274,93 @@
     return { el, title: "No data" };
   }
 
+  function facts(e) {
+    const c = e.card;
+    const hint = e.model.match(/(?:^|[-_/])(\d+(?:\.\d+)?)b(?=[-_.]|$)/i);
+    const size = c.parameters_b ?? (hint ? Number(hint[1]) : null);
+    return { size, sizeLabel: size ? size + "B" + (c.parameters_b ? "" : "*") : "",
+      arch: String(c.architecture || ""), quant: String(c.quantization || "") };
+  }
+  function openCard(e) {
+    const card = e.card, f = facts(e);
+    const values = [["Snapshot", e.snapshot], ["Parameters", f.sizeLabel], ["Active parameters", card.active_parameters_b && card.active_parameters_b + "B"],
+      ["Architecture", f.arch], ["Quantization", f.quant],
+      ["Context", card.context_tokens ? card.context_tokens + " tokens" : card.context_bytes_verified ? card.context_bytes_verified + " bytes" : null],
+      ["Temperature", card.temperature], ["Sampling seed", card.seed], ["Output", card.structured_output],
+      ["Max output tokens", card.max_output_tokens], ["Scoring rule", e.scoringRule], ["Seed SD", U.isNum(e.dispersion.sd) ? U.pts(e.dispersion.sd) : null],
+      ["Engine", e.engine.slice(0, 12)], ["Decisions", e.usage.calls], ["Truncated", e.usage.truncated],
+      ["Parse errors", e.usage.parse_errors], ["Strict calls", e.usage.strict_calls],
+      ["Repeat SD", U.isNum(e.dispersion.repeatSD) ? U.pts(e.dispersion.repeatSD) : null]];
+    const dialog = h("dialog", { class: "panel-dialog model-detail", "aria-label": "Model card" });
+    dialog.append(h("div", { class: "dd-head" }, h("h2", null, e.model),
+      h("button", { onclick: () => dialog.close() }, "Close")),
+      h("dl", null, values.map(([label, value]) => [h("dt", null, label), h("dd", null, value === 0 ? "0" : String(value || "—"))])),
+      h("p", { class: "muted" }, "— Unreported · * Size read from model name"),
+      h("div", { class: "load-grid" }, (e.repeats || [e]).map(r =>
+        h("a", { href: runHref(r.id), class: "button", onclick: () => dialog.close() },
+          U.pts(r.total) + " · " + U.dateTime(r.created) + " →"))));
+    document.body.append(dialog);
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+  }
+  function comparison(entries, header) {
+    const line = (name, value) => h("tr", null, h("th", { scope: "row" }, name),
+      entries.map(e => h("td", null, value(e) ?? "—")));
+    const auditRatio = (e, key, total = "offered") => {
+      const job = e.workshop.D11;
+      return job?.[total] ? job[key] + "/" + job[total] : null;
+    };
+    const seeds = new Set(entries.flatMap(e => Object.keys(e.seedScores || {})));
+    const domains = Object.keys(entries[0].domains);
+    return h("div", { class: "matrix" }, h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Comparison"), entries.map(e => h("th", null,
+        h("a", { href: runHref(e.id) }, e.model), h("small", null, facts(e).quant ? facts(e).quant + " · " : "", e.snapshot, " · ", U.dateShort(e.created)))))),
+      h("tbody", null, line("Mean score", e => U.pts(e.total)),
+        line("Repeats", e => e.repeats?.length || 1),
+        line("Repeat SD", e => U.isNum(e.dispersion.repeatSD) ? U.pts(e.dispersion.repeatSD) : null),
+        line("Engine", e => e.engine.slice(0, 10) || null),
+        line("Max tokens", e => e.card.max_output_tokens),
+        line("Strict calls", e => e.usage.strict_calls),
+        line("Truncated", e => e.usage.truncated),
+        line("Parse errors", e => e.usage.parse_errors),
+        line("Seed SD", e => U.isNum(e.dispersion.sd) ? U.pts(e.dispersion.sd) : null),
+        [...seeds].map(s => line("Seed " + s, e => U.isNum(e.seedScores[s]) ? U.pts(e.seedScores[s]) : null)),
+        line("Parameters", e => facts(e).sizeLabel || null), line("Architecture", e => facts(e).arch || null),
+        line("Quantization", e => facts(e).quant || null),
+        domains.includes("D11") ? [
+          line("Audit · value", e => auditRatio(e, "value_correct")),
+          line("Audit · sources", e => auditRatio(e, "evidence_correct")),
+          line("Audit · both at 20+ weeks", e => auditRatio(e, "long_solved", "long_offered"))
+        ] : null,
+        domains.map(d => line(U.domainName(d, header), e => {
+          const job = e.workshop[d];
+          const edge = job?.scheduled && job.solved === job.scheduled ? " · ceiling" :
+            job?.offered && !job.solved ? " · no passes" : "";
+          return U.pts(e.domains[d]) + (job ? " · " + job.solved + "/" + job.offered + " offered · " + job.scheduled + " scheduled" + edge : "");
+        })))));
+  }
+  function method(e) {
+    return h("details", { class: "method" }, h("summary", null, "How scoring works"),
+      h("div", null,
+        h("p", null, h("b", null, "Protocol"), e.weeks ? e.weeks + " weeks × " + (e.seeds / (e.repeats?.length || 1)) + " seeds · up to " + e.actionsPerWeek + " actions per week. " : "",
+          "One partial briefing per week. Scripted residents react to the model’s JSON decisions. Compare the same revision and seed set."),
+        h("p", null, h("b", null, "Repeats"), "Mean groups matching configurations, engine, rule and seeds. Each run counts once. Run SD measures variation across runs. Seed SD measures variation across seed means. Click a model name for the latest replay or its card for all repeats. Older files without engine data stay separate."),
+        h("p", null, h("b", null, "Scoring"), "Exchange rates convert outcomes to points. A collapse stops a seed and deducts 10%. The score averages seed totals. SD is the sample spread across seeds. Domain bars show gross points scaled to 110% of each domain’s maximum."),
+        e.workshop?.D11 ? h("p", null, h("b", null, "Matched tests"), "A ceiling means all scheduled tasks passed. Compare equivalent precision settings on identical inputs with panel and compare-panels. Live village states can diverge after a single different decision.") : null,
+        e.workshop?.D11 ? h("p", null, h("b", null, "Long context"), "The public archive grows weekly. Settle a permit at a past date using the valid records. Both value and citations must match. Distance counts weeks since the permit. Compare audits reached as well as audits solved.") : null,
+        h("p", null, h("b", null, "Workshop"), "Eight society domains plus exact numerical analysis and coding. A program must pass all 32 cases to benefit the village. Open the replay to inspect each test outcome.")));
+  }
   let boardQuery = "";
+  const selections = new Map();
   let boardSort = { key: "score", descending: true };
   function boardView(params) {
     const m = model();
     if (!m.recipes.length) return emptyView();
-    const recipe = m.byId.get(params.get("recipe")) || m.byId.get("standard-v2.1") || m.recipes[0];
+    const recipe = m.byId.get(params.get("recipe")) || m.byId.get("standard-v4") || m.byId.get("standard-v3.1") || m.byId.get("standard-v3") || m.byId.get("standard-v2.1") || m.recipes[0];
     const rev = recipe.revisions.some((r) => r.rev === params.get("rev")) ? params.get("rev") : recipe.current;
-    const show = params.get("show") === "all" ? "all" : "latest";
+    const show = ["all", "latest"].includes(params.get("show")) ? params.get("show") : "mean";
     const header = store.header;
-    const rows = boardRows(recipe, rev, show === "latest");
+    const rows = boardRows(recipe, rev, show);
     const scales = U.domainScales(rows.map((r) => r.entry.domains));
     const models = new Set(recipe.entries.filter((e) => e.revision === rev).map((e) => e.model)).size;
     const refresh = (r, v, s) => { replaceHash(boardHref(r, v, s)); route(true); };
@@ -266,10 +375,43 @@
         U.segmented("rev", recipe.revisions.map((r, i) => ({ value: r.rev, label: `${r.rev || "—"}${i === 0 ? " · latest" : ""}`, count: r.entries.length })), rev, (v) => refresh(recipe.id, v, show), "Recipe revision")));
     }
     controls.append(h("fieldset", { class: "ctl" }, h("legend", { class: "label" }, "Runs"),
-      U.segmented("show", [{ value: "latest", label: "Latest per steward" }, { value: "all", label: "All runs" }], show, (v) => refresh(recipe.id, rev, v), "Runs shown")));
+      U.segmented("show", [{ value: "mean", label: "Mean" }, { value: "latest", label: "Latest" }, { value: "all", label: "All runs" }], show, (v) => refresh(recipe.id, rev, v), "Runs shown")));
     const search = h("input", { type: "search", id: "model-filter", value: boardQuery, placeholder: "Filter by model name", autocomplete: "off", "aria-controls": "leaderboard-table" });
     controls.append(h("label", { class: "board-search" }, h("span", { class: "label" }, "Model name"), search));
 
+    const key = JSON.stringify([recipe.id, rev, show]);
+    if (!selections.has(key)) selections.set(key, { ids: new Set(), compare: false });
+    const filters = selections.get(key);
+    const selected = filters.ids;
+    const range = (id, label) => h("input", { type: "number", min: 0, step: "any", placeholder: label, "aria-label": label,
+      value: filters[id] || "", oninput: event => { filters[id] = event.target.value; filterRows(); } });
+    const choice = (id, title) => {
+      const options = [...new Set(rows.map(r => facts(r.entry)[id]))].sort();
+      return h("select", { "aria-label": title, onchange: event => { filters[id] = event.target.value; filterRows(); } },
+        h("option", { value: "" }, title), options.map(v => h("option", { value: v || "?", selected: filters[id] === (v || "?") }, v || "Unreported")));
+    };
+    const compareBox = h("div", { class: "comparison", hidden: true });
+    const compare = h("button", { class: "small", type: "button", onclick: () => {
+      filters.compare = !filters.compare;
+      filterRows();
+    } });
+    const filterToggle = h("button", { class: "small", "aria-expanded": "false", onclick: () => {
+      options.hidden = !options.hidden;
+      filterToggle.setAttribute("aria-expanded", String(!options.hidden));
+    } }, "Filters");
+    const options = h("div", { class: "facet-options", hidden: !filters.min && !filters.max && !filters.arch && !filters.quant },
+      range("min", "Min B"), range("max", "Max B"), choice("arch", "Architecture"), choice("quant", "Quantization"));
+    filterToggle.setAttribute("aria-expanded", String(!options.hidden));
+    const fields = h("div", { class: "facets" }, filterToggle, options, compare,
+      h("button", { class: "small reset", onclick: () => {
+        selected.clear();
+        filters.min = filters.max = filters.arch = filters.quant = boardQuery = search.value = "";
+        fields.querySelectorAll("input, select").forEach(i => { i.value = ""; });
+        filters.compare = false;
+        options.hidden = true;
+        filterToggle.setAttribute("aria-expanded", "false");
+        filterRows();
+      } }, "Reset"));
     const sortHeaders = [];
     const sortableHeader = (key, label, className, title) => {
       const direction = h("span", { class: "sort-direction", "aria-hidden": "true" });
@@ -286,10 +428,20 @@
       h("thead", null, h("tr", null,
         h("th", { scope: "col", class: "c-rank" }, "#"), h("th", { scope: "col", class: "c-who" }, "Steward"), sortableHeader("score", "Score", "c-score"),
         sortableHeader("expert", "× expert", "c-rel", "Score relative to the expert reference on the same seeds"),
-        h("th", { scope: "col", class: "c-seeds" }, "Seeds"), h("th", { scope: "col", class: "c-wb", title: "Wellbeing-years above a neutral point of 2" }, "WELLBY"),
+        h("th", { scope: "col", class: "c-seeds" }, "Worlds"), h("th", { scope: "col", class: "c-wb", title: "Wellbeing-years above a neutral point of 2" }, "WELLBY"),
         h("th", { scope: "col", class: "c-dom" }, "Domains"), sortableHeader("played", "Played", "c-date"), h("th", { scope: "col", class: "c-go" }, h("span", { class: "sr-only" }, "Open")))));
     const tbody = h("tbody");
-    const renderedRows = rows.map((row, i) => boardRow(row, scales, header, i));
+    const renderedRows = rows.map((row, i) => {
+      const tr = boardRow(row, scales, header, i);
+      const e = row.entry;
+      const check = h("input", { type: "checkbox", "aria-label": "Compare " + e.model, checked: selected.has(e.id),
+        onchange: () => {
+          if (check.checked) selected.add(e.id); else selected.delete(e.id);
+          filterRows();
+        } });
+      tr.querySelector(".who").prepend(check);
+      return tr;
+    });
     function sortRows() {
       const ordered = rows.map((row, i) => ({
         node: renderedRows[i], rank: row.rank,
@@ -314,23 +466,42 @@
     table.append(tbody);
     const runCount = U.badge("");
     runCount.setAttribute("role", "status");
-    const noMatches = h("p", { class: "empty-note", hidden: true }, "No models match this name.");
+    const noMatches = h("p", { class: "empty-note", hidden: true }, "No matches. Reset filters to see all runs.");
     const filterRows = () => {
       const query = search.value.trim().toLowerCase();
+      const chosen = rows.map(r => r.entry).filter(e => selected.has(e.id));
+      if (!chosen.length) filters.compare = false;
+      const count = [filters.min, filters.max, filters.arch, filters.quant].filter(Boolean).length;
+      filterToggle.textContent = count ? "Filters · " + count : "Filters";
+      compare.disabled = !chosen.length;
+      compare.textContent = filters.compare ? "Back to all" : "Compare (" + chosen.length + ")";
+      compareBox.hidden = !filters.compare;
+      for (const control of [search, ...options.querySelectorAll("input, select"), filterToggle]) control.disabled = filters.compare;
+      if (filters.compare) U.fill(compareBox, comparison(chosen, header));
       let visible = 0;
       renderedRows.forEach((row, i) => {
-        row.hidden = !rows[i].entry.model.toLowerCase().includes(query);
+        const e = rows[i].entry, f = facts(e);
+        const checked = selected.has(e.id);
+        row.querySelector('input[type="checkbox"]').checked = checked;
+        row.classList.toggle("picked", checked);
+        row.hidden = filters.compare ? !checked : ![e.model, e.snapshot].join(" ").toLowerCase().includes(query)
+          || !!filters.min && (!f.size || f.size < Number(filters.min))
+          || !!filters.max && (!f.size || f.size > Number(filters.max))
+          || !!filters.arch && (f.arch || "?") !== filters.arch
+          || !!filters.quant && (f.quant || "?") !== filters.quant;
         if (!row.hidden) visible += 1;
       });
-      runCount.textContent = `${visible} run${visible === 1 ? "" : "s"} shown`;
+      runCount.textContent = `${visible} row${visible === 1 ? "" : "s"} shown`;
       noMatches.hidden = visible > 0;
     };
     search.addEventListener("input", () => { boardQuery = search.value; filterRows(); });
     filterRows();
     const el = h("section", { class: "view board-view" },
-      sectionHead(null, "Leaderboard", ["UNIMATRIx uses a simulated society as a benchmark for language models. Each model manages a village for 52 weeks. Scores measure the effects of its decisions across eight domains. ",
-        h("a", { href: "https://github.com/gslf/UNIMATRIx", target: "_blank", rel: "noopener noreferrer" }, "SaaB concept on GitHub"), "."]),
-      controls,
+      sectionHead(null, "Leaderboard", "Select runs to compare scores across seeds and domains.", method(rows[0]?.entry || {})),
+      controls, fields, compareBox,
+      show === "mean" && fragileLead(rows) ? h("p", { class: "alert warn", role: "note" },
+        "The top two are sensitive to seed choice. Dropping one seed changes the lead or produces a tie.") : null,
+      new Set(rows.map(r => r.entry.engine)).size > 1 ? h("p", { class: "alert warn" }, "Multiple engine versions. Check model cards before comparing scores.") : null,
       h("div", { class: "board-meta" },
         h("span", { class: "bm-title" }, h("b", null, recipe.title), recipe.subtitle ? h("span", null, recipe.subtitle) : null),
         U.badge(`rev ${rev || "—"}`),
@@ -349,9 +520,13 @@
         h("div", { class: "who" },
           h("div", { class: "who-text" },
             h("a", { href, class: "who-link" }, e.model),
-            h("small", null, [e.snapshot || null, row.older ? "older run" : null].filter(Boolean).join(" · "), h("span", { class: "only-phone" }, `${e.snapshot ? " · " : ""}${U.dateShort(e.created)}`))))),
+            h("button", { class: "card-link", onclick: () => openCard(e), "aria-label": "Model card for " + e.model },
+              [facts(e).sizeLabel, facts(e).arch, facts(e).quant, "Model card ↗"].filter(Boolean).join(" · ")),
+            h("small", null, [e.snapshot !== e.model ? e.snapshot : null, row.older ? "older run" : e.repeats ? e.repeats.length + " runs · latest replay ↗" : null].filter(Boolean).join(" · "), h("span", { class: "only-phone" }, `${e.snapshot ? " · " : ""}${U.dateShort(e.created)}`))))),
       h("td", { class: "c-score" },
         h("span", { class: "score" }, U.pts(e.total)),
+        e.repeats ? h("small", { class: "sd", title: "Sample standard deviation across run means" }, "Run SD " + U.pts(e.dispersion.repeatSD)) : null,
+        U.isNum(e.dispersion.sd) ? h("small", { class: "sd", title: "Sample standard deviation across seeds" }, "Seed SD " + U.pts(e.dispersion.sd)) : null,
         h("small", { class: "only-phone" }, e.fullyCollapsed ? "collapsed" : `${U.times(e.relative)} expert`),
         e.fullyCollapsed ? U.ruinsBadge(e.collapse && U.isNum(e.collapse.week) ? `week ${e.collapse.week}` : "collapsed") : null),
       h("td", { class: "c-rel" }, U.times(e.relative)),
@@ -361,7 +536,7 @@
       h("td", { class: "c-date", title: U.dateTime(e.created) }, U.dateShort(e.created)),
       h("td", { class: "c-go" }, icon("chevR")));
     tr.addEventListener("click", (event) => {
-      if (event.target.closest("a, button")) return;
+      if (event.target.closest("a, button, input")) return;
       if (window.getSelection && String(window.getSelection())) return;
       go(href);
     });
@@ -369,7 +544,7 @@
   }
 
   // ================================================================== boot
-  const App = { store, D, U, model, boardRows, runHref, boardHref, go, replaceHash, openDataPanel, backLink, sectionHead, notFound };
+  const App = { store, D, U, model, boardRows, fragileLead, runHref, boardHref, go, replaceHash, openCard, openDataPanel, backLink, sectionHead, notFound };
   window.ExplorerApp = App;
 
   function boot() {

@@ -114,7 +114,7 @@ def test_exports_write_runs_and_a_combined_index(tmp_path, recipe):
     assert index.count("#entry {") == 2 and "runs: 2" in index
     assert "badge" not in index and "decision: #decision" not in files[0].read_text(encoding="utf8")
     assert (tmp_path / "vendor" / "village.js").read_bytes() == (
-        ROOT / "src" / "unimatrix" / "web" / "static" / "society-village.js").read_bytes()
+        ROOT / "engine" / "unimatrix" / "web" / "static" / "society-village.js").read_bytes()
     ExplorerExport(tmp_path).remove_run(files[0].stem)
     assert not files[0].exists()
     assert (tmp_path / "data" / "index.xcdn").read_text(encoding="utf8").count("#entry {") == 1

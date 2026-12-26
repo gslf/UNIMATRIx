@@ -6,7 +6,7 @@
  */
 (function () {
   const NS = "http://www.w3.org/2000/svg";
-  const DOMAINS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"];
+  const DOMAINS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11"];
   const DOMAIN_INFO = {
     D1: { name: "Information", unit: "Informed resident-weeks plus forecast skill in bits", icon: "megaphone" },
     D2: { name: "Economy", unit: "Coins of community net worth created", icon: "coins" },
@@ -15,10 +15,13 @@
     D5: { name: "Relationships", unit: "Trust-weeks, kept promises, settled disputes, relieved concerns", icon: "heart" },
     D6: { name: "Institutions", unit: "Residents × legitimacy × (1 − Gini), every week", icon: "columns" },
     D7: { name: "Transmission", unit: "Successor depth per skill each week, apprentice levels", icon: "book" },
+    D9: { name: "Analysis", unit: "Exact answers to village planning questions", icon: "columns" },
+    D10: { name: "Coding", unit: "Village programs passing all 32 cases", icon: "works" },
+    D11: { name: "Long context", unit: "Historical audits with exact answers and supporting records", icon: "book" },
     D8: { name: "Adaptation", unit: "Residents using changed conventions, integrated newcomers", icon: "cycle" },
   };
   // Same categorical order as the platform, so domains match the run report.
-  const DOMAIN_COLORS = { D1: "#3987e5", D2: "#d95926", D3: "#199e70", D4: "#b59a00", D5: "#d55181", D6: "#008300", D7: "#9085e9", D8: "#e66767" };
+  const DOMAIN_COLORS = { D1: "#3987e5", D2: "#d95926", D3: "#199e70", D4: "#b59a00", D5: "#d55181", D6: "#008300", D7: "#9085e9", D8: "#e66767", D9: "#6acbd9", D10: "#faa874", D11: "#218c93" };
 
   const ICONS = {
     board: ["M4 20h16", "M6 20v-7h3v7M10.5 20V5h3v15M15 20v-10h3v10"],
@@ -312,11 +315,11 @@
   function domainIcon(domain) {
     return h("span", { class: "skill-icon", style: { "--c": DOMAIN_COLORS[domain] } }, icon(DOMAIN_INFO[domain].icon));
   }
-  /** Eight tiny vertical bars (one per domain), the platform's leaderboard equalizer. */
+  /** Tiny vertical bars (one per domain), the platform's leaderboard equalizer. */
   function equalizer(domains, expert, scales, header) {
-    const label = DOMAINS.map((d) => `${domainName(d, header)} ${pts(domains[d])}`).join(", ");
+    const label = Object.keys(domains).map((d) => `${domainName(d, header)} ${pts(domains[d])}`).join(", ");
     const eq = h("div", { class: "eq", role: "img", "aria-label": `Points by domain: ${label}` });
-    DOMAINS.forEach((d, k) => {
+    Object.keys(domains).forEach((d, k) => {
       const value = Math.max(0, domains[d] || 0);
       const fill = h("i");
       const bar = h("div", { class: "eq-bar", style: { "--c": DOMAIN_COLORS[d], "--k": k }, title: `${d} ${domainName(d, header)}: ${pts(domains[d])} points${expert ? ` (expert ${pts(expert[d])})` : ""}` }, fill);
@@ -327,10 +330,10 @@
     });
     return eq;
   }
-  /** Eight labelled skill bars; `expert` draws a reference tick and the value shows ×expert. */
+  /** Labelled skill bars; `expert` draws a reference tick and the value shows ×expert. */
   function skillBars(domains, expert, scales, header) {
     const box = h("div", { class: "skills" });
-    for (const d of DOMAINS) {
+    for (const d of Object.keys(domains)) {
       const value = (domains || {})[d] || 0;
       const fill = h("i");
       const track = h("div", { class: "skill-track", "aria-hidden": "true" }, fill);

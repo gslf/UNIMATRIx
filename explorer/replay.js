@@ -53,6 +53,7 @@
         h("div", { class: "rh-text" },
           h("p", { class: "eyebrow" }, `Run explorer · ${recipeTitle}`),
           h("h1", null, entry.model),
+          h("button", { class: "card-link", onclick: () => app.openCard({ ...entry, card: run?.card || entry.card }) }, "Model card ↗"),
           h("p", { class: "rh-sub" }, [entry.snapshot || null, U.dateTime(entry.created) || null,
             entry.revision ? `rev ${entry.revision}` : null, `${entry.seeds} seed${entry.seeds === 1 ? "" : "s"}`].filter(Boolean).join(" · ")))),
       h("div", { class: "rh-side" },
@@ -133,7 +134,8 @@
     const grid = h("div", { class: "run-grid" },
       h("div", { class: "col-stage" }, stageCard, scoreCard),
       h("div", { class: "col-inspect" }, inspector));
-    const below = [questCard, vitalsCard, results, kbd];
+    const workshop = h("section", { class: "card workshop", hidden: true });
+    const below = [workshop, questCard, vitalsCard, results, kbd];
     const el = h("section", { class: "view run-view" }, app.backLink(app.boardHref(entry.recipe, entry.revision), "Leaderboard"), headEl, grid, ...below);
     for (const c of [scoreCard, inspector, ...below]) c.classList.add("dim-until-ready");
 
@@ -209,13 +211,28 @@
       const radio = seedBox.querySelector(`input[value="${s}"]`);
       if (radio) radio.checked = true;
       perSeed = derive();
-      finalMax = Math.max(1, ...U.DOMAINS.map((d) => Math.max(...frames.map((f) => f.points[d] || 0))));
+      finalMax = Math.max(1, ...Object.keys(run.score.domains).map((d) => Math.max(...frames.map((f) => f.points[d] || 0))));
       scrub.max = String(Math.max(0, frames.length - 1));
       const si = seedInfo();
       jumpCollapse.hidden = !(si && si.collapsed);
       buildTicks();
       buildStory();
       buildPeople();
+      const jobs = frames.filter(f => f.commission);
+      workshop.hidden = !jobs.length;
+      if (jobs.length) U.fill(workshop, h("h2", null, "Workshop"),
+        ["D9", "D10", "D11"].map(domain => {
+          const subset = jobs.filter(f => f.commission.domain === domain);
+          if (!subset.length) return null;
+          return h("div", { class: "job-line" },
+            h("b", null, U.domainName(domain, header), " · ", subset.filter(f => f.commission.status === "passed").length, "/", subset.length),
+            subset.map(f => h("button", { class: "small" + (f.commission.status === "passed" ? " solved" : ""),
+              title: f.commission.title + " · " + f.commission.status, onclick: () => {
+                selectTab("steward", true);
+                seekWeek(f.week);
+                inspector.scrollIntoView({ behavior: U.reduced() ? "auto" : "smooth", block: "center" });
+              } }, "W" + f.week, f.commission.status === "passed" ? " ✓" : " ×")));
+        }));
       buildQuestLog();
       buildVitals();
       buildResults();
@@ -312,7 +329,7 @@
         tkDelta.className = "tk-delta" + (delta > 0 ? " up" : delta < 0 ? " down" : "");
         U.fill(tkDelta, h("span", null, delta > 0 ? `▲ +${U.pts(delta)}` : delta < 0 ? `▼ ${U.pts(delta)}` : "±0"), h("small", null, " this week"));
       }
-      U.fill(tkDomains, ...U.DOMAINS.map((d) => {
+      U.fill(tkDomains, ...Object.keys(run.score.domains).map((d) => {
         const v = f.points[d] || 0;
         const dv = prev ? v - (prev.points[d] || 0) : 0;
         return h("div", { class: "tk-row", style: { "--c": U.DOMAIN_COLORS[d] }, title: `${U.domainName(d, header)}: ${U.pts(v)} points` },
@@ -406,12 +423,34 @@
         })) : null,
         st.error ? h("p", { class: "nb-err" }, icon("alert", "sm"), st.error) : null);
     }
+    function jobView(job, briefing) {
+      const required = new Set(job.evidence || []);
+      const lines = job.domain === "D11" && briefing ? briefing.split("END ARCHIVE")[0].split("\n")
+        .filter(line => required.has(line.split(" ")[0])) : [];
+      return h("section", { class: "job-view" },
+        h("h3", null, job.domain + " · " + job.title, U.badge(job.status, job.status === "passed" ? "good" : "watch")),
+        h("p", null, job.task),
+        job.inputs ? h("p", null, "Order (x, y, z) = " + job.inputs + " → " + job.example) : null,
+        h("code", null, job.answer || "No answer"),
+        h("p", null, job.expected != null ? "Expected " + job.expected : job.passed + "/" + job.tests + " tests",
+          " · +" + U.pts(job.points) + " pts"),
+        job.domain === "D11" ? h("div", null,
+          h("p", null, job.kind + " · " + job.lag + " weeks back · " + (job.archive_bytes / 1000).toFixed(1) + " kB archive"),
+          h("p", null, "Cited " + (job.sources.join(", ") || "none")),
+          h("p", null, "Required " + job.evidence.join(", ")),
+          lines.length ? h("details", null, h("summary", null, "Read supporting records"), h("pre", null, lines.join("\n"))) : null) : null,
+        job.cases?.length ? h("details", null, h("summary", null, "Inspect test cases"),
+          h("pre", null, ["x,y,z → output / expected", ...job.cases.map(c => c.inputs + " → " + c.actual + " / " + c.expected)].join("\n"))) : null,
+        job.failure ? h("p", { class: "bad-txt" }, job.failure) : null,
+        job.impact ? h("p", null, job.impact, job.targets?.length ? " · " + job.targets : "") : null);
+    }
     function renderSteward(f) {
       const panel = tabPanels.get("steward");
       const nBad = f.actions.filter((a) => !a.ok).length;
       const parts = [
         h("div", { class: "insp-title" }, h("h2", null, `What the steward did in week ${f.week}`),
           h("span", { class: "chips" }, U.badge(`${f.actions.length} action${f.actions.length === 1 ? "" : "s"}`, "", "bolt"), nBad ? U.badge(`${nBad} rejected`, "bad", "x") : null)),
+        f.commission ? jobView(f.commission, f.decision?.briefing) : null,
         notebookView(f),
       ];
       if (!f.actions.length) {
@@ -890,7 +929,7 @@
         [[{ values: get((f) => f.stores.granary), color: "#e0b030", label: "granary" }, { values: get((f) => f.stores.treasury), color: "#b388ff", label: "treasury" }],
           opts({ label: "Granary · treasury", icon: "granary", min: 0, format: (v) => U.pts(v) })],
         [[{ values: get((f) => totalOf(f)), color: "#e2c21c" }], opts({ label: "Points", icon: "star", min: 0, format: (v) => U.pts(v) })],
-        [U.DOMAINS.map((d) => ({ values: get((f) => f.points[d]), color: U.DOMAIN_COLORS[d], label: U.domainName(d, header), width: 1.3 })),
+        [Object.keys(run.score.domains).map((d) => ({ values: get((f) => f.points[d]), color: U.DOMAIN_COLORS[d], label: U.domainName(d, header), width: 1.3 })),
           opts({ label: "Points per domain", icon: "columns", min: 0, format: (v) => U.pts(v), cls: "wide" })],
       ];
       if (run.hasDecisions) {
@@ -928,7 +967,7 @@
       const last = frames[frames.length - 1] || { points: {}, metrics: {} };
       const collapsed = Boolean(s.collapsed);
       const seedDomains = {};
-      for (const d of U.DOMAINS) seedDomains[d] = last.points[d] || 0;
+      for (const d of Object.keys(run.score.domains)) seedDomains[d] = last.points[d] || 0;
       const scales = U.domainScales([seedDomains]);
       const headline = h("div", { class: "sb-headline" },
         h("div", { class: "sb-main" + (collapsed ? " lost" : "") }, h("span", { class: "label" }, run.seeds.length > 1 ? `Seed ${s.seed}` : "Final score"),

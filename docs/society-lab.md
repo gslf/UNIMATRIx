@@ -19,6 +19,13 @@ Built-in configurations are read-only: duplicate one to edit it. Saved configura
      your own.
    - **World** — treasury, granary, prices, seasonal production, the commons (capacity, stock,
      growth, critical stock, hyperstability floor), default policies, conventions and illness.
+   - **Workshop** — leave it off for eight domains, or include [analysis and coding](recipes/v3.md).
+     Basic requires at least 12 weeks and advanced requires 16. Recalibrate after changing profiles.
+   - **Historical audits** — enable the [public archive](recipes/v4.md) with either workshop
+     profile for 10 basic or 14 advanced audits. Enabling it sets the horizon within 36–64 weeks.
+     Check story windows, facts and visits after a horizon change.
+   - **Civic recovery** — additional weekly relief after contact or practical help, conditional on food.
+     See [v3.1](recipes/v3.1.md) for the action rules that become active above zero.
    - **Merchants** — fair traders, sharks with counterfeit goods, guilds whose rules can change.
    - **Projects** — public works with skill needs, complementarity, costs, dependencies and
      benefits.

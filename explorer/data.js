@@ -19,7 +19,7 @@
     run: "unimatrix.explorer.run/1",
     entry: "unimatrix.explorer.entry/1",
   };
-  const DOMAINS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"];
+  const DOMAINS = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11"];
   const RESIDENT_COLUMNS = ["id", "status", "activity", "wb", "st", "lo", "gr", "tr", "lg", "hp", "coins", "food",
     "protest", "sick", "hungry", "concern", "intensity", "task"];
   const INDEX_URL = "data/index.xcdn";
@@ -182,7 +182,7 @@
     if (e.kind !== "model") throw new DataError("Explorer accepts model runs only.");
     const domains = {};
     const raw = obj(e.domains);
-    for (const d of DOMAINS) domains[d] = num(raw[d]) || 0;
+    for (const d of DOMAINS) if (d in raw) domains[d] = num(raw[d]) || 0;
     const references = {};
     for (const [k, v] of Object.entries(obj(e.references))) { const n = num(v); if (n !== null) references[k] = n; }
     const v = obj(e.vitals);
@@ -191,7 +191,10 @@
       file: str(e.file) || `runs/${str(e.run)}.xcdn`,
       kind: "model",
       model: str(e.model, "Unknown model") || "Unknown model",
-      snapshot: str(e.snapshot),
+      snapshot: str(e.snapshot), card: obj(e.card), candidate: str(e.candidate),
+      usage: numbers(e.usage), engine: str(e.engine_fingerprint),
+      dispersion: obj(e.dispersion), seedScores: numbers(e.seed_scores), workshop: obj(e.workshop),
+      weeks: num(e.weeks), actionsPerWeek: num(e.actions_per_week),
       recipe: str(e.recipe, "unknown") || "unknown",
       recipeName: str(e.recipe_name) || str(e.recipe, "Unknown recipe"),
       revision: str(e.revision),
@@ -283,6 +286,7 @@
       events: arr(w.events).map((e) => str(e)).filter(Boolean),
       actions: arr(w.actions).map(actionOf),
       steward: { note: steward.note ? str(steward.note) : null, forecasts: obj(steward.forecasts), error: steward.error ? str(steward.error) : null },
+      commission: w.commission ? obj(w.commission) : null,
       decision: decisionOf(w.decision),
       collapsed: collapseOf(w.collapsed),
     };
@@ -290,7 +294,7 @@
   function seedOf(s) {
     s = obj(s);
     return {
-      seed: num(s.seed) || 1,
+      seed: num(s.seed) ?? 1,
       total: num(s.total) || 0,
       earned: num(s.earned) || 0,
       penalty: num(s.penalty) || 0,
@@ -315,6 +319,7 @@
     const score = obj(r.score);
     const domains = {};
     for (const d of DOMAINS) {
+      if (!(d in obj(score.domains))) continue;
       const dom = obj(obj(score.domains)[d]);
       domains[d] = { name: str(dom.name), unit: str(dom.unit), points: num(dom.points) || 0, units: num(dom.units), rate: num(dom.rate) };
     }
@@ -334,7 +339,7 @@
       id: str(r.id),
       kind: "model",
       model: str(r.model, "Unknown model") || "Unknown model",
-      snapshot: str(r.snapshot),
+      snapshot: str(r.snapshot), card: obj(r.card), candidate: str(r.candidate),
       modelId: str(r.model_id),
       status: str(r.status, "completed"),
       created: r.created ? str(r.created) : null,
@@ -351,6 +356,7 @@
         collapse: obj(recipe.collapse),
       },
       score: {
+        dispersion: obj(score.dispersion), workshop: obj(score.workshop),
         total: num(score.total) || 0, totalText: decimalText(score, "total") || null, collapsedSeeds: num(score.collapsed_seeds) || 0,
         rule: str(score.rule), earned: num(score.earned), penalty: num(score.penalty),
         relative: num(score.relative_to_expert), wellby: num(score.wellby), domains,
@@ -428,8 +434,12 @@
     const end = list.length ? list[list.length - 1].metrics : {};
     const collapses = run.seeds.filter((s) => s.collapsed);
     const domains = {};
-    for (const d of DOMAINS) domains[d] = run.score.domains[d].points;
+    for (const d of Object.keys(run.score.domains)) domains[d] = run.score.domains[d].points;
     const entry = normalizeEntry({
+      usage: run.usage, engine_fingerprint: run.protocol.engine_fingerprint,
+      card: run.card, candidate: run.candidate, dispersion: run.score.dispersion, workshop: run.score.workshop,
+      weeks: run.recipe.weeks, actions_per_week: run.recipe.actionsPerWeek,
+      seed_scores: Object.fromEntries(run.seeds.map(s => [s.seed, s.total])),
       run: run.id, file, kind: run.kind, model: run.model, snapshot: run.snapshot, recipe: run.recipe.id,
       recipe_name: run.recipe.name, revision: run.recipe.revision, created: run.created, total: run.score.total,
       relative_to_expert: run.score.relative, collapsed: collapses.length, seeds: run.seeds.length || 1,

@@ -35,6 +35,7 @@ def config_for(provider="deepinfra/fp8", effort="high", temperature=0):
 ])
 async def test_pinned_requests_preserve_reasoning_and_usage(provider, effort, temperature):
     config = config_for(provider, effort, temperature)
+    config["openrouter"]["provider"]["max_price"] = {"prompt": 0.1, "completion": 0.4, "request": 0}
     original = deepcopy(config)
 
     def handler(request):
@@ -99,6 +100,9 @@ async def test_unavailable_pin_does_not_retry_without_restrictions():
     {"provider": {"allow_fallbacks": "false"}},
     {"provider": {"require_parameters": 1}},
     {"provider": {"quantizations": ["iq3_s"]}},
+    {"provider": {"max_price": {}}}, {"provider": {"max_price": {"request": True}}},
+    {"provider": {"max_price": {"prompt": -1}}}, {"provider": {"max_price": {"unknown": 1}}},
+    {"provider": {"max_price": {"completion": float("inf")}}},
     {"provider": {"unknown": True}}, {"reasoning": {}},
     {"reasoning": {"enabled": "true"}}, {"reasoning": {"exclude": 0}},
     {"reasoning": {"effort": "maximum"}},

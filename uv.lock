@@ -450,7 +450,7 @@ wheels = [
 
 [[package]]
 name = "unimatrix"
-version = "5.0.0"
+version = "5.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

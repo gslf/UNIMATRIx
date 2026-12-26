@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unimatrix"
-version = "5.0.0"
+version = "5.1.0"
 description = "A social-simulation benchmark: an LLM stewards a village of scripted residents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,12 +26,13 @@ dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.12"]
 unimatrix = "unimatrix.main:cli"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["engine"]
 
 [tool.setuptools.package-data]
 unimatrix = ["web/static/*", "models/*.json", "polis/recipes/*.json"]
 
 [tool.ruff]
+src = ["engine"]
 target-version = "py311"
 line-length = 100
 
@@ -44,4 +45,5 @@ ignore = ["B905", "B007", "B023"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["engine"]
 asyncio_mode = "auto"

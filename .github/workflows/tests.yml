@@ -1,22 +1,38 @@
 name: tests
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.11', '3.14']
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - name: Install dependencies
+      - name: Install locked dependencies
         run: uv sync --locked --extra dev
-      - name: Run tests
-        run: uv run pytest
-      - name: Check code
-        run: uv run ruff check src/unimatrix tests
+      - name: Check Python and JavaScript
+        run: |
+          uv run --no-sync ruff check engine/unimatrix tests
+          for file in explorer/*.js engine/unimatrix/web/static/*.js; do
+            node --check "$file"
+          done
       - name: Build package
         run: uv build
+      - name: Test engine and release contents
+        run: UNIMATRIX_DIST_DIR=dist uv run --no-sync pytest
+      - name: Smoke test installed wheel
+        run: |
+          uv venv "$RUNNER_TEMP/unimatrix-wheel"
+          python="$RUNNER_TEMP/unimatrix-wheel/bin/python"
+          uv pip install --python "$python" dist/*.whl
+          "$python" tests/tools/wheel_smoke.py

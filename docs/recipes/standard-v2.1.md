@@ -1,6 +1,6 @@
 # Standard v2.1 — Lakeside
 
-The default recipe tests sustained stewardship in a small, interconnected community:
+This legacy recipe tests sustained stewardship in a small, interconnected community:
 16 residents, four factions, 52 weeks, six actions per week and one seed (`1`).
 Its concept is a village that can flourish through attentive governance while neglect
 allows ordinary pressures to become crises.
@@ -18,4 +18,4 @@ Design decisions:
   Calibration uses expert outcomes on seeds 1–5 with a 1,000-point target per domain;
   public works also accounts for service potential. These rates do not cap achievement.
 
-Source: [standard-v2.1.json](../../src/unimatrix/polis/recipes/standard-v2.1.json).
+Source: [standard-v2.1.json](../../engine/unimatrix/polis/recipes/standard-v2.1.json).

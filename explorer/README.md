@@ -1,33 +1,26 @@
 # UNIMATRIx Explorer
 
-A static, single-page explorer of society runs: one leaderboard per society configuration, and
-for every run a week-by-week replay of everything its steward did. It never talks to the UNIMATRIx application, its
-API or its databases: it only reads [xCDN](https://github.com/gslf/xCDN) files.
+The Explorer is a static viewer for [xCDN](https://github.com/gslf/xCDN) model runs.
+It groups results by society and recipe revision. Filter model cards, compare scores and
+replay each decision. The viewer runs independently of the Python dashboard.
 
-All societies share the same action contract. The quest log separates initial errors and
-inferred consequences within each week.
-The Explorer accepts model runs only: no scripted reference runs, rows or demo exports.
-The numerical × expert value is a calibration comparison saved with each model run.
+## Open a run
 
-## Open it
+From the repository root, serve the Explorer on loopback.
 
 ```bash
 python3 -m http.server --directory explorer --bind 127.0.0.1 8090
 ```
 
-Then open `http://127.0.0.1:8090`. The Explorer reads `data/index.xcdn` and fetches each run file
-when you open it. Without a served `data/` folder (or when `index.html` is opened straight from disk,
-where browsers block file reads) use **Open files**, or drop `.xcdn` files or whole folders onto the
-page: an index with its `runs/`, or run files alone (a run file is enough to explore that run).
-Nothing leaves the browser tab.
+Open [the leaderboard](http://127.0.0.1:8090). It reads `data/index.xcdn` and fetches each
+run on demand. With no index, choose **Open files** or drop a run file or folder onto
+the page. Local files stay in the browser.
 
-## Where the files come from
+## Export model runs
 
-`data/` is git-ignored: the repository ships the software and built-in society configurations,
-never results.
-
-- Model runs are exported to `data/` when they finish: `unimatrix serve` and `unimatrix run` take
-  `--explorer-dir` (default `explorer`); `unimatrix export` exports runs that finished earlier.
+The engine exports completed model runs automatically. Use `--explorer-dir` to change
+the default destination, or run `uv run unimatrix export` to refresh earlier results.
+Scripted references serve as calibration points. The leaderboard only lists model runs.
 
 Each export writes `data/runs/<run>.xcdn` and `data/entries/<run>.xcdn`, regenerates
 `data/index.xcdn` (the concatenation of the entries) and refreshes `vendor/village.js`.
@@ -90,14 +83,19 @@ briefings, model answers and available reasoning. Upload the Explorer files only
 ## What it shows
 
 - **Leaderboard** (`#/`): one table per society configuration and revision. Model runs are ranked by final score (the
-  mean over seeds after each collapsed seed's 10% penalty), with × expert, seeds, WELLBY and the eight gross domains.
-  "Latest per steward" keeps each
-  steward's newest run; "All runs" lists every run. Click a row to explore the run.
+  mean over seeds after each collapsed seed's 10% penalty), with × expert, seeds, WELLBY and the gross domains for that revision.
+  Inspect model cards and filter by parameter range, architecture and quantization. Select
+  runs in the same table and use **Compare** for a side-by-side breakdown including seed scores
+  and their sample standard deviation. Missing historical metadata stays unknown unless a size
+  is explicitly encoded in the model name (marked with an asterisk).
+  See [repeated trials](#repeated-trials) to choose between mean, latest and individual runs.
 - **Run explorer** (`#/run/<id>?seed=&week=`): the animated village (the steward walks to where it
   acts and speaks), transport controls and a scrubber marked with turning points, the score so far
   per domain, and a week inspector:
   - *Steward*: every action of the week with its status (applied, or rejected and why), whom it
     concerned, what the steward said, the outcome, the steward's notebook and forecasts, the chronicle;
+  - *Workshop* on a commission week shows the question, answer, grade and any deployment.
+    Expand a valid program to inspect the individual test inputs and expected and actual outputs.
   - *Mind*: the briefing the model read, its reasoning (when the provider exposes it) and its raw
     answer, with tokens, latency, finish reason, retries and parse errors;
   - *People*: every resident's state, and for each one wellbeing, trust, stress, health and coins over
@@ -111,6 +109,14 @@ briefings, model answers and available reasoning. Upload the Explorer files only
   Home/End, `[` `]` speed, F full screen, 1–4 inspector tabs.
 
 ## File format
+
+[The v4 recipes](../docs/recipes/v4.md) have eleven domains. Comparison separates correct
+values, exact citations and joint successes on audits spanning 20 or more weeks. In the replay,
+open an audit to inspect its evidence or use the Read tab for the entire archive at that week.
+[The v3 workshop](../docs/recipes/v3.md) has ten domains. Earlier recipes keep their eight.
+Optional entry fields include `card`, `candidate`, `seed_scores`, `dispersion` and `workshop`.
+The run header includes the card and candidate, with dispersion and workshop counts in the score.
+A week can include a `commission` with its grading record. Older exports can omit these fields.
 
 Both files are xCDN streams. Scores are exact decimals (`d"…"`), times `t"…"`, durations `r"…"`;
 values are labelled with semantic tags. Fields that are empty are omitted.
@@ -166,3 +172,17 @@ in seconds. Reference runs have no decisions. Entry files under `data/entries/` 
 - `ui.js`: shared components; `explorer.js`: routing, file loading and the leaderboard;
   `replay.js`: the run explorer, built on the village renderer `vendor/village.js` (copied from the
   application by the exporter).
+
+## Repeated trials
+
+**Mean** combines runs with the same candidate identifier, engine fingerprint, recipe
+revision, seed set and scoring rule. The score is the mean of full-run scores. Run SD
+describes dispersion of those scores. Seed SD describes the spread of seed means.
+The seed count includes every played world across repeats. A name opens the latest
+replay and a model card links to every included replay. Use **Latest** or **All runs**
+to inspect individual results. Files missing the grouping fields remain separate in Mean.
+
+Check provider settings in the recorded runs. The public export deliberately omits
+endpoints. Use [the offline study command](../docs/benchmarking.md#repeated-dashboard-and-cli-runs) for comparisons
+that also separate provider and endpoint changes. Counters for strict output, truncation
+and unreadable decisions require a recent export.

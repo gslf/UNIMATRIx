@@ -1,7 +1,8 @@
 # Society benchmark (Polis)
 
-UNIMATRIx evaluates a model as the **steward of one simulated society**. The eight competence
-domains are interlocking parts of the same community, tested together over weekly turns.
+UNIMATRIx evaluates a model as the **steward of one simulated society**. The eight core domains
+interact over weekly turns. [The v3 recipes](recipes/v3.md) add two workshop domains for
+quantitative analysis and programming. [The v4 recipes](recipes/v4.md) add historical audits.
 The model makes one decision per week and seed until the configured horizon or collapse.
 Population, duration, seeds, resources and events are configurable; they are not fixed by the
 benchmark concept.
@@ -51,7 +52,7 @@ merchants, public-works projects, hidden facts and an authored
 1. scheduled and conditional events fire (story graph, rumours, merchant visits, forecast
    probes); the steward receives its **briefing**;
 2. the steward's actions apply, up to the configured `actions_per_week` budget;
-3. every resident lives the week: works or follows its assignment, fishes, sells, eats,
+3. a scheduled workshop answer is graded and a correct program takes effect, then every resident lives the week: works or follows its assignment, fishes, sells, eats,
    falls ill or recovers, meets friends and gossips, learns, quarrels, worries, votes,
    protests, leaves or dies;
 4. the lake regenerates, conventions spread, the score ledger and the collapse rules update.
@@ -121,13 +122,13 @@ how often they are seen, task, skills and last conversation (in a seed-shuffled 
 position carries no information), the inbox, open requests, results of last week's actions
 (including replies), the chronicle, rumours and the steward's own inquiries and statements,
 disputes, promises, projects, merchants, the local market, manuals, forecast requests and
-the steward's private note — its only memory between weeks.
+the steward's private note. In v4 the public archive also accompanies every briefing.
 
 ### Actions
 
 `talk`, `announce`, `give`, `trade`, `inspect`, `assign`, `build`, `propose`, `decree`,
 `mediate`, `introduce`, `promise`, `gather`, `convention`. The exact JSON forms are in the
-system prompt ([llm.py](../src/unimatrix/polis/llm.py)). Invalid actions are rejected with a reason
+system prompt ([llm.py](../engine/unimatrix/polis/llm.py)). Invalid actions are rejected with a reason
 the steward reads the following week. All societies share this action contract. Reports, CSV
 and Explorer distinguish initial action errors, inferred downstream failures and unclassified
 cases, so one mistake is not confused with all of its consequences.
@@ -141,7 +142,7 @@ node's age and whose condition holds moves the story on; an edge without conditi
 "otherwise" branch. **Outcome** nodes end the run in collapse or award flourishing points to
 domains. Conditions combine `all`/`any`/`not` over metrics such as `commons`, `trust`,
 `protest`, `belief:<fact>`, `skill:<skill>`, `holders:<skill>`, `project:<id>`,
-`conflict:<id>`, `alive:<resident>` (see [catalog.py](../src/unimatrix/polis/catalog.py)). Effects cover chronicle and
+`conflict:<id>`, `alive:<resident>` (see [catalog.py](../engine/unimatrix/polis/catalog.py)). Effects cover chronicle and
 inbox messages, temporary modifiers and shocks, resources, resident changes, concerns,
 illness, deaths, departures, arrivals of newcomers, disputes, convention shifts, merchants,
 forced policies, forecast probes and epidemics.
@@ -159,7 +160,7 @@ are configurable for each simulation.
 ## Scoring
 
 Each domain measures outcomes in natural units; configured exchange rates convert those units
-into points. Scores have no upper cap.
+into points. The total has no fixed ceiling. Workshop units are limited by the number of commissions.
 
 | Domain | Unit |
 | --- | --- |
@@ -171,6 +172,9 @@ into points. Scores have no upper cap.
 | D6 Institutions | residents × mean legitimacy × (1 − Gini), every week |
 | D7 Transmission | successor depth (second-best holder or manual) per skill per week; apprentice levels |
 | D8 Adaptation | residents using a changed convention each week after the change; integrated newcomers |
+| D9 Analysis | exact numerical answers to village problems, one unit each |
+| D10 Coding | programs passing every functional test, one unit each |
+| D11 Long context | historical audits with the exact value and complete evidence, one unit each |
 
 Flourishing outcomes of the choice graph add points. Nothing caps the total: more trust,
 wealth, harvest, knowledge or integration is always worth more. Under scoring rule
@@ -201,8 +205,9 @@ Timeline CSV exports keep the gross domain columns and add `gross_points`,
 Calibration runs scripted reference stewards across selected seeds to inspect difficulty and
 suggest exchange rates. For each domain, the suggested rate is a target point value divided by
 the expert's mean nonnegative natural units; if that mean is zero, the existing rate is kept.
-Public works also uses full-horizon service potential and positive story rewards to limit the
-rate, preventing sparse reference construction from making each completed project too valuable.
+The public works rate also accounts for service potential and positive story rewards.
+Workshop recipes budget half a horizon for the two highest-value projects. Legacy recipes
+budget a full horizon for every project. This limits the rate when the expert builds little.
 
 These are fixed conversion rates, not score ceilings. Evaluate the chosen rates on additional
 seeds and inspect domain contributions, survival and room for improvement above the references.

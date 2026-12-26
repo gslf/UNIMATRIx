@@ -350,7 +350,7 @@ async def test_society_runs_through_the_web_api(tmp_path, monkeypatch):
     app.include_router(router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         recipes = (await client.get("/api/polis/recipes")).json()
-        assert recipes[0]["id"] == "standard-v2.1" and recipes[0]["bundled"]
+        assert recipes[0]["id"] == "standard-v4" and recipes[0]["bundled"]
         raw = (await client.get("/api/polis/recipes/standard-v2.1")).json()["raw"]
         preview = (await client.post("/api/polis/simulate", json={"recipe": raw, "policy": "passive"})).json()
         assert preview["score"]["total"] > 0 and preview["score"]["collapsed"] and preview["frames"]
@@ -390,11 +390,11 @@ async def test_society_runs_through_the_web_api(tmp_path, monkeypatch):
 def test_authored_recipes_live_outside_the_bundle(tmp_path, raw):
     repository = PolisRecipes(tmp_path)
     repository.save(dict(raw, id="harsher", name="Harsher"))
-    assert set(repository.all()) == {"standard-v2.1", "hell-v1", "harsher"}
+    assert set(repository.all()) == {"standard-v4", "hell-v4", "standard-v3.1", "hell-v3.1", "standard-v3", "hell-v3", "standard-v2.1", "hell-v1", "harsher"}
     with pytest.raises(ValueError):
         repository.save(raw)
     repository.delete("harsher")
-    assert list(repository.all()) == ["standard-v2.1", "hell-v1"]
+    assert list(repository.all()) == ["standard-v4", "hell-v4", "standard-v3.1", "hell-v3.1", "standard-v3", "hell-v3", "standard-v2.1", "hell-v1"]
 
 
 MODEL = {"model": "m", "snapshot": "s", "endpoint": "http://127.0.0.1:9", "budget_track": "opaque_compute",
@@ -483,8 +483,8 @@ def test_command_line_lists_simulates_and_rejects_reference_exports(tmp_path, ca
     from unimatrix.main import cli
 
     assert cli(["--societies-dir", str(tmp_path / "s"), "recipes"]) == 0
-    assert [r["id"] for r in json.loads(capsys.readouterr().out)] == ["standard-v2.1", "hell-v1"]
-    assert cli(["simulate", "--policy", "passive", "--seed", "1"]) == 0
+    assert [r["id"] for r in json.loads(capsys.readouterr().out)] == ["standard-v4", "hell-v4", "standard-v3.1", "hell-v3.1", "standard-v3", "hell-v3", "standard-v2.1", "hell-v1"]
+    assert cli(["simulate", "--recipe", "standard-v2.1", "--policy", "passive", "--seed", "1"]) == 0
     score = json.loads(capsys.readouterr().out)["score"]
     assert score["collapsed"] and 0 < score["total"] < score["earned"]
     with pytest.raises(SystemExit):

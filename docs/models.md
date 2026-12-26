@@ -1,13 +1,22 @@
 # Model configuration
 
-A candidate model is one JSON object in `config/models/` (git-ignored). The dashboard's **Model
-settings** creates and edits it, stores credentials in a separate `*-credentials.json` file with
-mode `0600` on POSIX or a protected, current-user-only ACL on Windows, and tests the
-endpoint. Permissions are applied when the temporary file is created, before writing
-the key, and retained through atomic replacement. The Windows implementation uses
-[CreateFileW security attributes](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew);
-[Python's Windows `chmod`](https://docs.python.org/3/library/os.html#os.chmod) cannot
-enforce POSIX access bits. The steward is called once per simulated week.
+For a local comparison of two GGUF files, use the [offline runner](benchmarking.md#local-gguf-comparisons).
+It launches llama.cpp directly and requires no API credentials or model configuration files.
+
+For dashboard runs and HTTP endpoints, create a JSON file in `config/models/` using
+**Model settings**. The engine requests one decision per simulated week. Keep credentials
+in a separate file or an environment variable. The dashboard writes `*-credentials.json`
+with mode `0600` on POSIX and a protected user-only ACL on Windows. The permissions apply
+before the key is written and survive atomic replacement. See the Windows
+[CreateFileW security attributes](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+and the [limits of chmod on Windows](https://docs.python.org/3/library/os.html#os.chmod).
+
+## Model cards and settings
+
+The model card travels with a run. Published fields can include the parameter counts, architecture,
+quantization, context, temperature, output mode, seed and output budget. The dashboard and Explorer
+can infer a size from an explicit size token such as `-8B` in a name. An asterisk marks estimates.
+Enter the actual counts in model settings to override them. The viewer needs no model registry.
 
 ```json
 {
@@ -24,9 +33,11 @@ enforce POSIX access bits. The steward is called once per simulated week.
 | Field | Meaning |
 | --- | --- |
 | `model`, `snapshot`, `endpoint` | Required. `snapshot` names an immutable build of the weights; it is recorded with every run. |
+| `parameters_b`, `active_parameters_b` | Optional positive parameter counts in billions. The active count requires a total and cannot exceed it. |
+| `architecture`, `quantization` | Optional labels such as `MoE` and `Q4_K_M`. Use consistent spelling for comparisons. |
 | `budget_track` | Required. `accounted_compute` refuses providers that do not report generated tokens; `opaque_compute` accepts them. |
 | `context_tokens` | LM Studio only (`http://host:port`): the SDK loads or verifies the model with this context and refuses a mismatch instead of truncating. |
-| `context_bytes_verified` | Any OpenAI-compatible endpoint without `context_tokens`: the context you verified, at least 24,000 bytes. |
+| `context_bytes_verified` | Any OpenAI-compatible endpoint without `context_tokens`: the verified prompt capacity in UTF-8 bytes, at least 24,000. The minimum alone is insufficient for a full v4 episode. |
 | `managed_instance` | LM Studio: load a dedicated instance for the run and unload only that instance afterwards. |
 | `max_input_tokens`, `max_output_tokens` | Optional budgets; an over-long prompt stops before generation. |
 | `temperature`, `top_p`, `top_k`, `seed`, penalties | Sampling. Unset controls keep provider defaults; temperature defaults to 0. For OpenAI-compatible APIs, explicit `temperature: null` omits it (blank in the editor). |
@@ -37,7 +48,7 @@ enforce POSIX access bits. The steward is called once per simulated week.
 | `system_prompt`, `personality`, `persona` | Optional personality appended to the steward's static instructions (presets: `GET /api/personalities`). |
 | `api_key_env` or `api_key_file` | Credentials from an environment variable or a separate file, never inline. |
 | `request_timeout_seconds` | Whole-decision deadline (default 28,800 s = 8 h); a timeout is a non-retryable infrastructure failure. |
-| `model_sha256`, `backend_revision`, `quantization`, prices | Provenance and cost metadata, recorded with the run. |
+| `model_sha256`, `backend_revision`, prices | Provenance and cost metadata, recorded with the run. |
 | `openrouter` | OpenRouter-only routing and reasoning options, forwarded as `provider` and `reasoning` in the request. See below. |
 
 Unknown fields are rejected. Provider errors include the response details with credentials
@@ -53,7 +64,14 @@ the last recorded week. Successful calls record HTTP retry count and wait time.
 
 Use `endpoint: "https://openrouter.ai/api"` and the **OpenAI-compatible API** backend.
 The transport appends `/v1/chat/completions`; do not include `/v1` in the configured endpoint.
-Use `context_bytes_verified`, not LM Studio's `context_tokens`. Add the API key in the model
+Use `context_bytes_verified` for HTTP endpoints. On [v4](recipes/v4.md) the engine
+checks system and user content before every call. Allow space separately for the chat
+template, schema and output. A byte count cannot establish the tokenizer's actual limit.
+With `context_tokens`, LM Studio counts the templated input on v4 and reserves 32 tokens
+plus the configured output limit (one token minimum if unspecified). An overrun interrupts
+the run. Inspect the reference path offline with `unimatrix context-check --recipe hell-v4`.
+
+Add the API key in the model
 editor and save; credentials remain separate from the configuration and reports.
 
 To pin an endpoint and enable thinking, add this configuration (provider slugs come from
@@ -79,6 +97,13 @@ fails instead of silently selecting another. The optional `quantizations` filter
 the top-level `quantization` field is descriptive only. For providers whose precision is unknown,
 omit the filter and record `quantization: "unknown"` rather than claiming BF16.
 
+For a price ceiling add `"max_price": {"prompt": 0.1, "completion": 0.4, "request": 0}`
+inside `openrouter.provider`. OpenRouter filters eligible routes by USD per million prompt
+and output tokens and by USD per request. See [provider pricing filters](https://openrouter.ai/docs/guides/routing/provider-selection#maximum-price).
+This only limits unit prices. For a spending limit across a study, use a dedicated capped key
+and account for all simultaneous requests, retries and tests. The final API charge for a
+completed request is available in [usage.cost](https://openrouter.ai/docs/cookbook/administration/usage-accounting).
+
 `reasoning.enabled: true` requests thinking. `effort` is optional and must be supported by the
 selected model/provider; omitting it keeps the provider default. `reasoning.exclude: false`
 keeps available reasoning in the response. For example, the Anthropic Haiku endpoint does not
@@ -101,25 +126,41 @@ References: [provider routing](https://openrouter.ai/docs/guides/routing/provide
 
 ## Parallel seeds
 
-A simulation with several seeds can play them side by side: `--parallelism N`
-on the command line, **Parallel seeds** in the dashboard. The run loads the model **once** and every
-seed sends its weekly decision to that same instance, so memory does not grow with `N`:
+Use `--parallelism N` or **Parallel seeds** in the dashboard to play several villages
+concurrently. Each village keeps its own history. LM Studio shares the loaded weights,
+while active requests still need space for their context and generated tokens.
 
-- with `managed_instance`, the run loads its own instance on the first decision and unloads it when
-  the run ends, pauses or fails;
-- without it, the run uses the instance LM Studio already has for the model key (or lets LM Studio
-  load it once); the first lookup or request is serialized, so parallel seeds never trigger two loads.
+- With `managed_instance`, the engine loads one dedicated instance on the first decision
+  and unloads it when the run ends, pauses or fails.
+- Otherwise the engine uses the existing model instance or lets LM Studio load it.
+  The first lookup or request is serialized to avoid duplicate loads.
 
-LM Studio 0.4 and later answers several predictions at once on one instance (continuous batching;
-**Max Concurrent Predictions** in the model's load settings, 4 by default; further requests wait in
-a queue). With the default unified KV cache the context is shared by the predictions in flight, so
-`context_tokens` should cover `N` weekly prompts and answers at once (about `N × 4k` tokens, more for
-reasoning models). If a seed fails, the others stop too and the run can be resumed.
+Check **Max Concurrent Predictions** in the model's load settings. For a shared KV cache,
+size the context for the longest simultaneous prompts and replies. The growing v4 archive
+can make late weeks much larger than the first week. Start with one seed at a time if
+memory is limited. If a seed fails, the remaining seeds stop and the run can be resumed.
 
-Before a long run, record a health check and the runtime identity:
+Run a health check and record the runtime before a long study.
 
 ```bash
 uv run unimatrix doctor --model config/models/my-model.json --output /tmp/model-health.json
 ```
 
 It exits with status 1 when the model does not answer with a JSON object.
+
+## GPT response formats
+
+For GPT‑4.1 mini on OpenRouter, select **Decision schema**, enable constraints and use
+the identifier `openai/gpt-4.1-mini`. The HTTP adapter for GPT names (except GPT‑OSS and
+managed context sessions) sends strict, closed objects with a separate shape for each
+of the 14 actions. Optional speech, merchant bids and unanswered probabilities can be null.
+Only active forecast IDs appear. The workshop field changes with the weekly task.
+This follows the [OpenAI Structured Outputs schema requirements](https://platform.openai.com/docs/guides/structured-outputs)
+and [OpenRouter structured output format](https://openrouter.ai/docs/guides/features/structured-outputs).
+
+**JSON object** and the connection check request generic JSON on GPT. They do not test
+the decision grammar. Disabling constraints omits the response format. The adapter
+does not silently retry with a different grammar on provider rejection. Individual
+decisions record the requested format and schema digest when using HTTP. GPT‑OSS
+and local constrained decoders keep the flexible action grammar. Exact compatibility
+still depends on the selected model, provider and endpoint.
